@@ -82,7 +82,13 @@ func run() error {
 		scannerSocket = "/run/clamav/clamd.ctl"
 	}
 	scanner := media.Clamd{Socket: scannerSocket}
-	attachments, err := media.New(cfg.StorePath+".media", scanner)
+	var attachments *media.Store
+	if cfg.ClamAVOnDemand {
+		scanner.Timeout = media.OnDemandScanTimeout
+		attachments, err = media.NewOnDemand(cfg.StorePath+".media", scanner)
+	} else {
+		attachments, err = media.New(cfg.StorePath+".media", scanner)
+	}
 	if err != nil {
 		return fmt.Errorf("opening private media store: %w", err)
 	}
@@ -96,6 +102,18 @@ func run() error {
 	// janela em que /health responde com a lista vazia e a tela de Conexoes
 	// mostra cinco numeros desligados que na verdade estao voltando.
 	restore(ctx, manager, store, dir)
+	if cfg.ClamAVOnDemand {
+		scanCtx, cancelScans := context.WithCancel(ctx)
+		scansStopped := make(chan struct{})
+		go func() {
+			defer close(scansStopped)
+			attachments.RunPending(scanCtx, manager.DownloadMedia)
+		}()
+		defer func() {
+			cancelScans()
+			<-scansStopped
+		}()
+	}
 
 	server := api.NewServer(api.Options{
 		Manager:         manager,

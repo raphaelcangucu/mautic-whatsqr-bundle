@@ -143,12 +143,16 @@ func (c *whatsmeowClient) captureMedia(evt *events.Message, inbound *Inbound) {
 		a.Error = "unavailable"
 		return
 	}
-	a.ID, err = c.mediaStore.Put(c.mediaSession, inbound.ID, inbound.From, media.Record{Type: kind, Name: a.Name, MIME: a.MIME, Size: a.Size, Descriptor: descriptor, SHA256: hex.EncodeToString(ref.SHA)})
+	put := c.mediaStore.Put
+	if !inbound.Historical && !inbound.FromMe {
+		put = c.mediaStore.PutIncoming
+	}
+	a.ID, err = put(c.mediaSession, inbound.ID, inbound.From, media.Record{Type: kind, Name: a.Name, MIME: a.MIME, Size: a.Size, Descriptor: descriptor, SHA256: hex.EncodeToString(ref.SHA)})
 	if errors.Is(err, media.ErrFull) {
 		a.Error = "storage_full"
 	} else if err != nil {
 		a.Error = "unavailable"
-	} else if !inbound.Historical && c.cli != nil && (kind == "image" || kind == "audio") {
+	} else if !c.mediaStore.OnDemand() && !inbound.Historical && c.cli != nil && (kind == "image" || kind == "audio") {
 		c.mediaStore.Prefetch(c.mediaSession, a.ID, c.downloadMedia)
 	}
 }

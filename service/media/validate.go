@@ -34,31 +34,51 @@ func (s *Store) validate(ctx context.Context, f *os.File, record Record) (string
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	return s.check(ctx, f, record)
+	if s.onDemand {
+		if err := verify(f, record); err != nil {
+			return "", err
+		}
+		return inspect(f, record)
+	}
+	return s.check(ctx, f, record, nil)
 }
 
-func (s *Store) check(ctx context.Context, f *os.File, record Record) (string, error) {
-	info, err := f.Stat()
-	if err != nil {
-		return "", ErrUnavailable
-	}
-	if info.Size() <= 0 || info.Size() > MaxBytes || uint64(info.Size()) != record.Size {
-		return "", ErrTooLarge
-	}
-	h := sha256.New()
-	if _, err = io.Copy(h, io.NewSectionReader(f, 0, info.Size())); err != nil {
-		return "", ErrUnavailable
-	}
-	if !ValidID(record.SHA256) || hex.EncodeToString(h.Sum(nil)) != record.SHA256 {
-		return "", ErrUnsafe
+func (s *Store) check(ctx context.Context, f *os.File, record Record, task *scanTask) (string, error) {
+	if err := verify(f, record); err != nil {
+		return "", err
 	}
 	if s.scanner == nil {
 		return "", ErrScanner
 	}
-	if err = s.scanner.Scan(ctx, io.NewSectionReader(f, 0, info.Size())); err != nil {
+	content := io.NewSectionReader(f, 0, int64(record.Size))
+	var err error
+	if task == nil {
+		err = s.scanner.Scan(ctx, content)
+	} else {
+		err = task.scan(ctx, s.scanner, content)
+	}
+	if err != nil {
 		return "", err
 	}
 	return inspect(f, record)
+}
+
+func verify(f *os.File, record Record) error {
+	info, err := f.Stat()
+	if err != nil {
+		return ErrUnavailable
+	}
+	if info.Size() <= 0 || info.Size() > MaxBytes || uint64(info.Size()) != record.Size {
+		return ErrTooLarge
+	}
+	h := sha256.New()
+	if _, err = io.Copy(h, io.NewSectionReader(f, 0, info.Size())); err != nil {
+		return ErrUnavailable
+	}
+	if !ValidID(record.SHA256) || hex.EncodeToString(h.Sum(nil)) != record.SHA256 {
+		return ErrUnsafe
+	}
+	return nil
 }
 
 func inspect(f *os.File, record Record) (string, error) {

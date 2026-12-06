@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"image"
 	"image/png"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/macro-markets/whatsqr/media"
 )
@@ -21,6 +23,65 @@ type cleanMediaScanner struct{}
 func (cleanMediaScanner) Scan(_ context.Context, r io.Reader) error {
 	_, err := io.Copy(io.Discard, r)
 	return err
+}
+
+type observedMediaScanner struct{ calls chan struct{} }
+
+func (s observedMediaScanner) Scan(_ context.Context, r io.Reader) error {
+	s.calls <- struct{}{}
+	_, err := io.Copy(io.Discard, r)
+	return err
+}
+
+func TestOnDemandAttachmentAndHealthDoNotStartScanner(t *testing.T) {
+	scanner := observedMediaScanner{calls: make(chan struct{}, 10)}
+	s, err := media.NewOnDemand(t.TempDir(), scanner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("attachment text\n")
+	sum := sha256.Sum256(data)
+	id, err := s.PutIncoming("one", "message", "sender", media.Record{Type: "document", Name: "document.txt", Size: uint64(len(data)), Descriptor: []byte("private"), SHA256: hex.EncodeToString(sum[:])})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewServer(Options{Token: "private-token", Media: s, Scanner: scanner}).Handler()
+	call := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Authorization", "Bearer private-token")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	w := call("/media/scanner")
+	var state struct{ Ready, Standby bool }
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &state) != nil || state.Ready || !state.Standby {
+		t.Fatalf("wrong scanner status: %d %s", w.Code, w.Body)
+	}
+	path := "/sessions/one/media/" + id
+	w = call(path)
+	if w.Code != http.StatusAccepted || w.Body.Len() != 0 || w.Header().Get("Cache-Control") != "private, no-store" || w.Header().Get("Retry-After") != "3" || w.Header().Get("ETag") != "" {
+		t.Fatalf("wrong pending response: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	if len(scanner.calls) != 0 {
+		t.Fatal("a read started a scan")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	go s.RunPending(ctx, func(_ context.Context, _ string, _ media.Record, f *media.LimitedFile) error {
+		_, err := f.Write(data)
+		return err
+	})
+	for w.Code == http.StatusAccepted && ctx.Err() == nil {
+		time.Sleep(time.Millisecond)
+		w = call(path)
+	}
+	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), data) {
+		t.Fatalf("wrong released response: %d %s", w.Code, w.Body)
+	}
+	if len(scanner.calls) != 1 {
+		t.Fatalf("expected one scan at ingress, got %d", len(scanner.calls))
+	}
 }
 
 func TestAttachmentAPIAuthIsolationRangeAndEtag(t *testing.T) {
