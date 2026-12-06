@@ -316,6 +316,7 @@ func TestEveryRouteRequiresTheToken(t *testing.T) {
 		"POST /sessions/{id}/messages/image": true,
 		"POST /sessions/{id}/history":        true,
 		"POST /sessions/{id}/recover":        true,
+		"GET /media/scanner":                 true,
 		"GET /health":                        true,
 	}
 	routes := h.server.routes()

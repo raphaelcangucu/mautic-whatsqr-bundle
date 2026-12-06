@@ -81,7 +81,8 @@ func run() error {
 	if scannerSocket == "" {
 		scannerSocket = "/run/clamav/clamd.ctl"
 	}
-	attachments, err := media.New(cfg.StorePath+".media", media.Clamd{Socket: scannerSocket})
+	scanner := media.Clamd{Socket: scannerSocket}
+	attachments, err := media.New(cfg.StorePath+".media", scanner)
 	if err != nil {
 		return fmt.Errorf("opening private media store: %w", err)
 	}
@@ -104,6 +105,7 @@ func run() error {
 		HasSecret:       secrets.HasSecret,
 		RegisterSession: secrets.Register,
 		Media:           attachments,
+		Scanner:         scanner,
 	})
 
 	listener, err := api.Listen(cfg.Listen)

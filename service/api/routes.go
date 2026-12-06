@@ -85,6 +85,7 @@ type Options struct {
 	// MaxBody e o teto do corpo de um pedido.
 	MaxBody int64
 	Media   *media.Store
+	Scanner media.Scanner
 
 	Logf func(format string, args ...any)
 }
@@ -130,6 +131,7 @@ func (s *Server) routes() []route {
 		{"POST /sessions/{id}/history", s.requestHistory},
 		{"POST /sessions/{id}/recover", s.recoverMessage},
 		{"GET /health", s.health},
+		{"GET /media/scanner", s.mediaScanner},
 	}
 }
 
