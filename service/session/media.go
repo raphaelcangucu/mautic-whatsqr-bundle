@@ -148,6 +148,8 @@ func (c *whatsmeowClient) captureMedia(evt *events.Message, inbound *Inbound) {
 		a.Error = "storage_full"
 	} else if err != nil {
 		a.Error = "unavailable"
+	} else if !inbound.Historical && c.cli != nil && (kind == "image" || kind == "audio") {
+		c.mediaStore.Prefetch(c.mediaSession, a.ID, c.downloadMedia)
 	}
 }
 

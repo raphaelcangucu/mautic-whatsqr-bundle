@@ -77,7 +77,11 @@ func run() error {
 	})
 	defer sender.Close()
 
-	attachments, err := media.New(cfg.StorePath + ".media")
+	scannerSocket := cfg.ClamdSocket
+	if scannerSocket == "" {
+		scannerSocket = "/run/clamav/clamd.ctl"
+	}
+	attachments, err := media.New(cfg.StorePath+".media", media.Clamd{Socket: scannerSocket})
 	if err != nil {
 		return fmt.Errorf("opening private media store: %w", err)
 	}

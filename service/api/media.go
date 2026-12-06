@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -30,6 +32,9 @@ func (s *Server) attachment(w http.ResponseWriter, r *http.Request) {
 		return s.opts.Manager.DownloadMedia(ctx, id, record, file)
 	})
 	if err != nil {
+		if errors.Is(err, media.ErrScanner) {
+			log.Print("attachment unavailable: ClamAV scan did not complete")
+		}
 		http.NotFound(w, r)
 		return
 	}
