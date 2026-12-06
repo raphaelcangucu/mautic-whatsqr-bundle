@@ -313,6 +313,7 @@ func TestEveryRouteRequiresTheToken(t *testing.T) {
 		"DELETE /sessions/{id}":              true,
 		"POST /sessions/{id}/messages":       true,
 		"POST /sessions/{id}/messages/audio": true,
+		"POST /sessions/{id}/messages/image": true,
 		"POST /sessions/{id}/history":        true,
 		"POST /sessions/{id}/recover":        true,
 		"GET /health":                        true,

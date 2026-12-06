@@ -40,13 +40,14 @@ type pending struct {
 	err  error
 }
 type Store struct {
-	root    string
-	mu      sync.Mutex
-	bytes   int64
-	records int
-	pending map[string]*pending
-	slots   chan struct{}
-	scanner Scanner
+	root          string
+	mu            sync.Mutex
+	bytes         int64
+	records       int
+	pending       map[string]*pending
+	slots         chan struct{}
+	prefetchSlots chan struct{}
+	scanner       Scanner
 }
 
 func New(root string, scanners ...Scanner) (*Store, error) {
@@ -64,7 +65,7 @@ func New(root string, scanners ...Scanner) (*Store, error) {
 	if err = os.Chmod(root, 0700); err != nil {
 		return nil, err
 	}
-	s := &Store{root: root, pending: map[string]*pending{}, slots: make(chan struct{}, 2), scanner: Clamd{Socket: "/run/clamav/clamd.ctl"}}
+	s := &Store{root: root, pending: map[string]*pending{}, slots: make(chan struct{}, 2), prefetchSlots: make(chan struct{}, 4), scanner: Clamd{Socket: "/run/clamav/clamd.ctl"}}
 	if len(scanners) > 0 {
 		s.scanner = scanners[0]
 	}
@@ -230,6 +231,25 @@ func openRegular(path string) (*os.File, error) {
 		return nil, ErrUnavailable
 	}
 	return f, nil
+}
+
+// Prefetch caches live images and audio while the provider reference is still fresh.
+// A backed-up downloader leaves the reference available for the usual on-demand path.
+func (s *Store) Prefetch(account, id string, fetch func(context.Context, Record, *LimitedFile) error) {
+	select {
+	case s.prefetchSlots <- struct{}{}:
+	default:
+		return
+	}
+	go func() {
+		defer func() { <-s.prefetchSlots }()
+		ctx, cancel := context.WithTimeout(context.Background(), DownloadTimeout)
+		defer cancel()
+		f, _, _, err := s.Open(ctx, account, id, fetch)
+		if err == nil {
+			f.Close()
+		}
+	}()
 }
 
 // Open coalesces requests for one file and bounds network work to two downloads.
