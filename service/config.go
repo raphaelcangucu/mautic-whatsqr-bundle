@@ -61,8 +61,9 @@ type Config struct {
 	// WebhookURL e a rota do webhook no Mautic.
 	WebhookURL string `json:"webhook_url"`
 	// StorePath e o SQLite das sessoes -- e, na tabela propria, do de-para.
-	StorePath   string `json:"store_path"`
-	ClamdSocket string `json:"clamd_socket,omitempty"`
+	StorePath      string `json:"store_path"`
+	ClamdSocket    string `json:"clamd_socket,omitempty"`
+	ClamAVOnDemand bool   `json:"clamav_on_demand,omitempty"`
 	// LogLevel e o nivel do log do whatsmeow: DEBUG, INFO, WARN, ERROR.
 	LogLevel string `json:"log_level"`
 	// Sessions e mapa, e nao lista, porque a chave e o id da sessao e um id

@@ -2,7 +2,9 @@ package session
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -62,6 +64,39 @@ func TestAttachmentCaptureHonorsViewOnceAndSizeLimits(t *testing.T) {
 	c.captureMedia(evt, msg)
 	if msg.Attachment == nil || msg.Attachment.ID != "" || msg.Attachment.Error != "too_large" || msg.Unsupported {
 		t.Fatal("large attachment silently discarded")
+	}
+}
+
+func TestOnDemandScanEnqueuesOnlyLiveIncomingAttachments(t *testing.T) {
+	s, err := media.NewOnDemand(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &whatsmeowClient{mediaStore: s, mediaSession: "one"}
+	for _, tc := range []struct {
+		name             string
+		historical, sent bool
+		want             error
+	}{
+		{"received", false, false, media.ErrPending},
+		{"history", true, false, media.ErrUnavailable},
+		{"sent", false, true, media.ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evt := attachmentEvent()
+			evt.Info.IsFromMe = tc.sent
+			msg := translateMessage(evt)
+			msg.ID = tc.name
+			msg.Historical = tc.historical
+			c.captureMedia(evt, msg)
+			if msg.Attachment == nil || !media.ValidID(msg.Attachment.ID) {
+				t.Fatal("missing attachment reference")
+			}
+			f, _, _, err := s.Open(context.Background(), "one", msg.Attachment.ID, nil)
+			if f != nil || !errors.Is(err, tc.want) {
+				t.Fatalf("Open returned %v %v, want %v", f, err, tc.want)
+			}
+		})
 	}
 }
 

@@ -22,14 +22,21 @@ type Scanner interface {
 	Scan(context.Context, io.Reader) error
 }
 
-type Clamd struct{ Socket string }
+type Clamd struct {
+	Socket  string
+	Timeout time.Duration
+}
 
 func (c Clamd) Scan(ctx context.Context, content io.Reader) error {
 	info, err := os.Lstat(c.Socket)
 	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode()&os.ModeSymlink != 0 {
 		return ErrScanner
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.Socket)
 	if err != nil {

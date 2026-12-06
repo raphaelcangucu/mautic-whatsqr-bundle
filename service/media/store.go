@@ -3,6 +3,7 @@
 package media
 
 import (
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -25,6 +26,7 @@ const maxRecords = 50000
 var ErrUnavailable = errors.New("media unavailable")
 var ErrTooLarge = errors.New("attachment exceeds 32 MiB")
 var ErrFull = errors.New("private media storage is full")
+var ErrPending = errors.New("attachment is pending security analysis")
 
 type Record struct {
 	Type       string `json:"type"`
@@ -40,17 +42,31 @@ type pending struct {
 	err  error
 }
 type Store struct {
-	root          string
-	mu            sync.Mutex
-	bytes         int64
-	records       int
-	pending       map[string]*pending
-	slots         chan struct{}
-	prefetchSlots chan struct{}
-	scanner       Scanner
+	root            string
+	mu              sync.Mutex
+	bytes           int64
+	records         int
+	pending         map[string]*pending
+	slots           chan struct{}
+	prefetchSlots   chan struct{}
+	scanner         Scanner
+	onDemand        bool
+	scanQueue       list.List
+	scanTasks       map[string]struct{}
+	scanReady       chan struct{}
+	scannerFailures int
+	scannerRetryAt  time.Time
 }
 
 func New(root string, scanners ...Scanner) (*Store, error) {
+	return newStore(root, false, scanners...)
+}
+
+func NewOnDemand(root string, scanner Scanner) (*Store, error) {
+	return newStore(root, true, scanner)
+}
+
+func newStore(root string, onDemand bool, scanners ...Scanner) (*Store, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -66,6 +82,11 @@ func New(root string, scanners ...Scanner) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{root: root, pending: map[string]*pending{}, slots: make(chan struct{}, 2), prefetchSlots: make(chan struct{}, 4), scanner: Clamd{Socket: "/run/clamav/clamd.ctl"}}
+	if onDemand {
+		s.onDemand = true
+		s.scanTasks = make(map[string]struct{})
+		s.scanReady = make(chan struct{}, 1)
+	}
 	if len(scanners) > 0 {
 		s.scanner = scanners[0]
 	}
@@ -84,6 +105,9 @@ func New(root string, scanners ...Scanner) (*Store, error) {
 		s.bytes += info.Size()
 		if strings.HasSuffix(path, ".json") {
 			s.records++
+		}
+		if onDemand && strings.HasSuffix(path, queuedScanSuffix) {
+			s.restoreScan(path)
 		}
 		return nil
 	})
@@ -124,6 +148,18 @@ func (s *Store) paths(account, id string) (string, string, error) {
 }
 
 func (s *Store) Put(account, messageID, sender string, record Record) (string, error) {
+	return s.put(account, messageID, sender, record, false)
+}
+
+func (s *Store) PutIncoming(account, messageID, sender string, record Record) (string, error) {
+	return s.put(account, messageID, sender, record, s.onDemand)
+}
+
+func (s *Store) OnDemand() bool {
+	return s.onDemand
+}
+
+func (s *Store) put(account, messageID, sender string, record Record, scan bool) (string, error) {
 	if account == "" || messageID == "" || sender == "" || !validType(record.Type) || len(record.Descriptor) == 0 || !ValidID(record.SHA256) || len(record.MIME) > 256 || len(record.Name) > 640 {
 		return "", ErrUnavailable
 	}
@@ -135,7 +171,12 @@ func (s *Store) Put(account, messageID, sender string, record Record) (string, e
 	if err != nil {
 		return "", err
 	}
-	data, err := json.Marshal(record)
+	queued := scanDescriptor(meta)
+	var accountToScan string
+	if scan {
+		accountToScan = account
+	}
+	data, err := json.Marshal(queuedRecord{Record: record, Account: accountToScan})
 	if err != nil || len(data) > maxDescriptorBytes {
 		return "", ErrUnavailable
 	}
@@ -150,17 +191,35 @@ func (s *Store) Put(account, messageID, sender string, record Record) (string, e
 	} else if !os.IsNotExist(statErr) {
 		return "", statErr
 	}
+	if info, statErr := os.Lstat(queued); statErr == nil {
+		if !info.Mode().IsRegular() {
+			return "", ErrUnavailable
+		}
+		if scan {
+			s.enqueueScan(account, id, queued)
+		}
+		return id, nil
+	} else if !os.IsNotExist(statErr) {
+		return "", statErr
+	}
 	if s.records >= maxRecords || s.bytes+int64(len(data)) > maxStoreBytes {
 		return "", ErrFull
 	}
 	if err = os.MkdirAll(filepath.Dir(meta), 0700); err != nil {
 		return "", err
 	}
-	if err = atomicWrite(meta, data); err != nil {
+	destination := meta
+	if scan {
+		destination = queued
+	}
+	if err = atomicWrite(destination, data); err != nil {
 		return "", err
 	}
 	s.records++
 	s.bytes += int64(len(data))
+	if scan {
+		s.enqueueScan(account, id, queued)
+	}
 	return id, nil
 }
 
@@ -189,6 +248,13 @@ func (s *Store) Read(account, id string) (Record, error) {
 		return Record{}, err
 	}
 	f, err := openRegular(meta)
+	if err != nil {
+		f, err = openRegular(scanDescriptor(meta))
+	}
+	if err != nil {
+		// Finalizing a scan moves its descriptor to the ordinary path.
+		f, err = openRegular(meta)
+	}
 	if err != nil {
 		return Record{}, ErrUnavailable
 	}
@@ -259,17 +325,29 @@ func (s *Store) Open(ctx context.Context, account, id string, fetch func(context
 	if err != nil {
 		return nil, Record{}, "", err
 	}
-	_, path, err := s.paths(account, id)
+	meta, path, err := s.paths(account, id)
 	if err != nil {
 		return nil, record, "", err
 	}
-	if f, err := openRegular(path); err == nil {
+	f, openErr := openRegular(path)
+	if openErr != nil && s.onDemand {
+		if f, err := openRegular(scanDescriptor(meta)); err == nil {
+			f.Close()
+			return nil, record, "", ErrPending
+		}
+		// The scan may have finished between checking the bytes and the queue.
+		f, openErr = openRegular(path)
+	}
+	if openErr == nil {
 		mime, err := s.validate(ctx, f, record)
 		if err == nil {
 			return f, record, mime, nil
 		}
 		f.Close()
 		return nil, record, "", err
+	}
+	if s.onDemand {
+		return nil, record, "", ErrUnavailable
 	}
 	s.mu.Lock()
 	key := account + "\x00" + id
@@ -310,7 +388,7 @@ func (s *Store) Open(ctx context.Context, account, id string, fetch func(context
 	if err != nil {
 		return nil, record, "", err
 	}
-	f, err := openRegular(path)
+	f, err = openRegular(path)
 	if err != nil {
 		return nil, record, "", err
 	}
@@ -323,6 +401,13 @@ func (s *Store) Open(ctx context.Context, account, id string, fetch func(context
 }
 
 func (s *Store) download(ctx context.Context, path string, record Record, fetch func(context.Context, Record, *LimitedFile) error) error {
+	return s.save(ctx, path, record, fetch, func(f *os.File) error {
+		_, err := s.check(ctx, f, record)
+		return err
+	})
+}
+
+func (s *Store) save(ctx context.Context, path string, record Record, fetch func(context.Context, Record, *LimitedFile) error, check func(*os.File) error) error {
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()
@@ -348,7 +433,7 @@ func (s *Store) download(ctx context.Context, path string, record Record, fetch 
 	if err = fetch(ctx, record, &LimitedFile{File: f, limit: MaxBytes + 32}); err != nil {
 		return err
 	}
-	if _, err = s.check(ctx, f, record); err != nil {
+	if err = check(f); err != nil {
 		return err
 	}
 	info, err := f.Stat()
