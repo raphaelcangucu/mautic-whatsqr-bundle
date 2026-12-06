@@ -40,17 +40,24 @@ func (s *Store) validate(ctx context.Context, f *os.File, record Record) (string
 		}
 		return inspect(f, record)
 	}
-	return s.check(ctx, f, record)
+	return s.check(ctx, f, record, nil)
 }
 
-func (s *Store) check(ctx context.Context, f *os.File, record Record) (string, error) {
+func (s *Store) check(ctx context.Context, f *os.File, record Record, task *scanTask) (string, error) {
 	if err := verify(f, record); err != nil {
 		return "", err
 	}
 	if s.scanner == nil {
 		return "", ErrScanner
 	}
-	if err := s.scanner.Scan(ctx, io.NewSectionReader(f, 0, int64(record.Size))); err != nil {
+	content := io.NewSectionReader(f, 0, int64(record.Size))
+	var err error
+	if task == nil {
+		err = s.scanner.Scan(ctx, content)
+	} else {
+		err = task.scan(ctx, s.scanner, content)
+	}
+	if err != nil {
 		return "", err
 	}
 	return inspect(f, record)

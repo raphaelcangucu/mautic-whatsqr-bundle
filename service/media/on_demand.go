@@ -2,12 +2,14 @@ package media
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -26,7 +28,7 @@ type queuedRecord struct {
 type scanTask struct {
 	account, id, descriptor string
 	attempt                 int
-	due                     time.Time
+	queuedAt, due           time.Time
 }
 
 func scanDescriptor(meta string) string {
@@ -47,17 +49,21 @@ func (s *Store) restoreScan(path string) {
 	id := strings.TrimSuffix(filepath.Base(path), queuedScanSuffix)
 	meta, _, err := s.paths(queued.Account, id)
 	if err == nil && scanDescriptor(meta) == path {
-		s.enqueueScan(queued.Account, id, path)
+		var queuedAt time.Time
+		if info, statErr := f.Stat(); statErr == nil {
+			queuedAt = info.ModTime()
+		}
+		s.enqueueScan(queued.Account, id, path, queuedAt)
 	}
 }
 
 // Call while holding mu or while opening the store before starting the worker.
-func (s *Store) enqueueScan(account, id, descriptor string) {
+func (s *Store) enqueueScan(account, id, descriptor string, queuedAt time.Time) {
 	if _, exists := s.scanTasks[descriptor]; exists {
 		return
 	}
 	s.scanTasks[descriptor] = struct{}{}
-	s.scanQueue.PushBack(scanTask{account: account, id: id, descriptor: descriptor})
+	s.scanQueue.PushBack(scanTask{account: account, id: id, descriptor: descriptor, queuedAt: queuedAt})
 	select {
 	case s.scanReady <- struct{}{}:
 	default:
@@ -147,7 +153,32 @@ func (s *Store) finishScan(task scanTask, err error) {
 		return
 	}
 	delete(s.scanTasks, task.descriptor)
-	log.Printf("received attachment %s remains pending after %d analysis attempts", task.id, task.attempt+1)
+	log.Printf("event=attachment_analysis_pending trigger=inbox_attachment attempts=%d", task.attempt+1)
+}
+
+func (task scanTask) scan(ctx context.Context, scanner Scanner, content io.Reader) error {
+	operationID := rand.Text()
+	started := time.Now()
+	pendingMS := "unknown"
+	if !task.queuedAt.IsZero() {
+		pendingMS = strconv.FormatInt(max(0, started.Sub(task.queuedAt).Milliseconds()), 10)
+	}
+	log.Printf("event=clamav_scan_start trigger=inbox_attachment operation_id=%s attempt=%d pending_ms=%s",
+		operationID, task.attempt+1, pendingMS)
+
+	err := scanner.Scan(ctx, content)
+	result := "clean"
+	switch {
+	case errors.Is(err, ErrUnsafe), errors.Is(err, ErrTooLarge):
+		result = "rejected"
+	case err != nil && ctx.Err() != nil:
+		result = "interrupted"
+	case err != nil:
+		result = "unavailable"
+	}
+	log.Printf("event=clamav_scan_result trigger=inbox_attachment operation_id=%s result=%s elapsed_ms=%d",
+		operationID, result, time.Since(started).Milliseconds())
+	return err
 }
 
 func (s *Store) scanReceived(ctx context.Context, task scanTask, fetch func(context.Context, string, Record, *LimitedFile) error) error {
@@ -192,16 +223,8 @@ func (s *Store) scanReceived(ctx context.Context, task scanTask, fetch func(cont
 		return ctx.Err()
 	}
 	scanCtx, cancel := context.WithTimeout(ctx, OnDemandScanTimeout)
-	started := time.Now()
-	_, err = s.check(scanCtx, f, record)
+	_, err = s.check(scanCtx, f, record, &task)
 	cancel()
-	result := "clean"
-	if errors.Is(err, ErrUnsafe) || errors.Is(err, ErrTooLarge) {
-		result = "rejected"
-	} else if err != nil {
-		result = "pending"
-	}
-	log.Printf("received attachment %s analysis %s (%s)", task.id, result, time.Since(started).Round(time.Millisecond))
 	if errors.Is(err, ErrUnsafe) || errors.Is(err, ErrTooLarge) {
 		info, statErr := f.Stat()
 		if statErr != nil {

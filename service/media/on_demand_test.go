@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -166,6 +168,55 @@ func TestOnDemandAttachmentRetriesAndRejects(t *testing.T) {
 	f, _, _, err = s.Open(ctx, "one", id, nil)
 	if f != nil || !errors.Is(err, ErrUnavailable) || downloads != 1 || scans != 2 {
 		t.Fatalf("unsafe attachment must be rejected: %v %v (%d downloads, %d scans)", f, err, downloads, scans)
+	}
+}
+
+func TestOnDemandScanTelemetryCorrelatesRequestAndResultWithoutAttachmentData(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	data := testPNG()
+	record := testRecord(data, "image")
+	record.Name = "private-attachment.png"
+	ctx := context.Background()
+	s, err := NewOnDemand(t.TempDir(), scanFunc(func(context.Context, io.Reader) error { return nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.PutIncoming("private-account", "private-message", "private-sender", record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, _, _, err := s.Open(ctx, "private-account", id, nil); f != nil || !errors.Is(err, ErrPending) {
+		t.Fatalf("attachment should stay pending until scan: %v %v", f, err)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("a pending read must not activate the scanner: %s", logs.String())
+	}
+
+	task, ok, _ := s.nextScan()
+	if !ok {
+		t.Fatal("missing inbound scan")
+	}
+	err = s.scanReceived(ctx, task, func(_ context.Context, _ string, _ Record, f *LimitedFile) error {
+		_, err := f.Write(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.finishScan(task, err)
+	text := logs.String()
+	start := regexp.MustCompile(`event=clamav_scan_start trigger=inbox_attachment operation_id=([A-Z2-7]+) attempt=1 pending_ms=[0-9]+`).FindStringSubmatch(text)
+	if len(start) != 2 || !strings.Contains(text, "event=clamav_scan_result trigger=inbox_attachment operation_id="+start[1]+" result=clean elapsed_ms=") {
+		t.Fatalf("missing matching start and result: %s", text)
+	}
+	for _, value := range []string{"private-attachment", "private-account", "private-message", "private-sender", id} {
+		if strings.Contains(text, value) {
+			t.Fatalf("private attachment information in telemetry: %s", text)
+		}
 	}
 }
 

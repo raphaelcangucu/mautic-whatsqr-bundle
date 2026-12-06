@@ -196,7 +196,7 @@ func (s *Store) put(account, messageID, sender string, record Record, scan bool)
 			return "", ErrUnavailable
 		}
 		if scan {
-			s.enqueueScan(account, id, queued)
+			s.enqueueScan(account, id, queued, info.ModTime())
 		}
 		return id, nil
 	} else if !os.IsNotExist(statErr) {
@@ -218,7 +218,7 @@ func (s *Store) put(account, messageID, sender string, record Record, scan bool)
 	s.records++
 	s.bytes += int64(len(data))
 	if scan {
-		s.enqueueScan(account, id, queued)
+		s.enqueueScan(account, id, queued, time.Now())
 	}
 	return id, nil
 }
@@ -402,7 +402,7 @@ func (s *Store) Open(ctx context.Context, account, id string, fetch func(context
 
 func (s *Store) download(ctx context.Context, path string, record Record, fetch func(context.Context, Record, *LimitedFile) error) error {
 	return s.save(ctx, path, record, fetch, func(f *os.File) error {
-		_, err := s.check(ctx, f, record)
+		_, err := s.check(ctx, f, record, nil)
 		return err
 	})
 }
