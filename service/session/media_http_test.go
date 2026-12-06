@@ -32,7 +32,7 @@ func TestAttachmentHTTPRestrictsDestinationsRedirectsAndSize(t *testing.T) {
 	}
 }
 
-func TestAudioUploadHTTPAllowsOnlyBoundedWhatsAppAudio(t *testing.T) {
+func TestMediaUploadHTTPAllowsOnlyBoundedWhatsAppAudioAndImages(t *testing.T) {
 	hash := strings.Repeat("a", 43) + "="
 	endpoint := "https://mmg.whatsapp.net/mms/audio/" + hash + "?auth=fixture&token=" + hash
 	calls := 0
@@ -44,7 +44,12 @@ func TestAudioUploadHTTPAllowsOnlyBoundedWhatsAppAudio(t *testing.T) {
 	if _, err := transport.RoundTrip(req); err != nil || calls != 1 {
 		t.Fatal("native audio upload refused", err)
 	}
-	for _, raw := range []string{strings.Replace(endpoint, "https:", "http:", 1), strings.Replace(endpoint, "mmg.whatsapp.net", "mmg.whatsapp.net.attacker.test", 1), strings.Replace(endpoint, "mmg.whatsapp.net", "cdn.fbcdn.net", 1), strings.Replace(endpoint, "/mms/audio/", "/private/", 1), strings.Replace(endpoint, "auth=fixture", "auth=", 1), strings.Replace(endpoint, "token="+hash, "token=wrong", 1)} {
+	imageURL := strings.Replace(endpoint, "/mms/audio/", "/mms/image/", 1)
+	image, _ := http.NewRequest("POST", imageURL, strings.NewReader("encrypted image"))
+	if _, err := transport.RoundTrip(image); err != nil || calls != 2 {
+		t.Fatal("native image upload refused", err)
+	}
+	for _, raw := range []string{strings.Replace(endpoint, "https:", "http:", 1), strings.Replace(endpoint, "mmg.whatsapp.net", "mmg.whatsapp.net.attacker.test", 1), strings.Replace(endpoint, "mmg.whatsapp.net", "cdn.fbcdn.net", 1), strings.Replace(endpoint, "/mms/audio/", "/private/", 1), strings.Replace(imageURL, "/mms/image/", "/mms/video/", 1), strings.Replace(endpoint, "auth=fixture", "auth=", 1), strings.Replace(endpoint, "token="+hash, "token=wrong", 1)} {
 		bad, _ := http.NewRequest("POST", raw, strings.NewReader("encrypted audio"))
 		if _, err := transport.RoundTrip(bad); !errors.Is(err, media.ErrUnsafe) {
 			t.Fatal("unsafe audio upload accepted")
@@ -62,7 +67,7 @@ func TestAudioUploadHTTPAllowsOnlyBoundedWhatsAppAudio(t *testing.T) {
 	if _, err := transport.RoundTrip(bad); !errors.Is(err, media.ErrUnsafe) {
 		t.Fatal("unexpected method accepted")
 	}
-	if calls != 1 {
+	if calls != 2 {
 		t.Fatal("rejected request reached network")
 	}
 }
