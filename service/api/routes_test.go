@@ -37,8 +37,13 @@ type fakeClient struct {
 	jid             string
 	messageID       string
 	sendErr         error
+	sendDocument    func(string, session.Document) (string, error)
 	disconnected    bool
 	historyRequests int
+}
+
+func (c *fakeClient) SendDocument(_ context.Context, to string, doc session.Document) (string, error) {
+	return c.sendDocument(to, doc)
 }
 
 func newFakeClient(qr, jid string) *fakeClient {
@@ -304,20 +309,21 @@ func TestEveryRouteRequiresTheToken(t *testing.T) {
 	// Sem isto, apagar uma rota da tabela faria o laco cobrir quatro e o
 	// teste continuar verde.
 	want := map[string]bool{
-		"POST /sessions/{id}/configuration":  true,
-		"POST /sessions":                     true,
-		"GET /sessions/{id}/qr":              true,
-		"GET /sessions/{id}/events":          true,
-		"GET /sessions/{id}/avatar":          true,
-		"GET /sessions/{id}/media/{mediaID}": true,
-		"DELETE /sessions/{id}":              true,
-		"POST /sessions/{id}/messages":       true,
-		"POST /sessions/{id}/messages/audio": true,
-		"POST /sessions/{id}/messages/image": true,
-		"POST /sessions/{id}/history":        true,
-		"POST /sessions/{id}/recover":        true,
-		"GET /media/scanner":                 true,
-		"GET /health":                        true,
+		"POST /sessions/{id}/configuration":     true,
+		"POST /sessions":                        true,
+		"GET /sessions/{id}/qr":                 true,
+		"GET /sessions/{id}/events":             true,
+		"GET /sessions/{id}/avatar":             true,
+		"GET /sessions/{id}/media/{mediaID}":    true,
+		"DELETE /sessions/{id}":                 true,
+		"POST /sessions/{id}/messages":          true,
+		"POST /sessions/{id}/messages/audio":    true,
+		"POST /sessions/{id}/messages/image":    true,
+		"POST /sessions/{id}/messages/document": true,
+		"POST /sessions/{id}/history":           true,
+		"POST /sessions/{id}/recover":           true,
+		"GET /media/scanner":                    true,
+		"GET /health":                           true,
 	}
 	routes := h.server.routes()
 	for _, r := range routes {

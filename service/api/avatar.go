@@ -118,7 +118,7 @@ func (s *Server) profileImage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !validAvatarRecipient(recipient) {
+	if !validPrivateRecipient(recipient) {
 		http.Error(w, "invalid recipient", http.StatusBadRequest)
 		return
 	}
@@ -148,7 +148,7 @@ func (s *Server) profileImage(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(picture.Data)
 }
 
-func validAvatarRecipient(recipient string) bool {
+func validPrivateRecipient(recipient string) bool {
 	if recipient == "" || len(recipient) > 64 {
 		return false
 	}
