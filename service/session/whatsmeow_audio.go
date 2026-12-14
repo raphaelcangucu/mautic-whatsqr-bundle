@@ -6,12 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
+
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
-	"strings"
-	"time"
 )
 
 func (c *whatsmeowClient) SendAudio(ctx context.Context, to string, data []byte, mime, requestID string) (string, error) {
@@ -23,21 +24,12 @@ func (c *whatsmeowClient) SendAudio(ctx context.Context, to string, data []byte,
 	if err != nil {
 		return "", fmt.Errorf("audio upload: %w", err)
 	}
-	// Queue retries use the same WhatsApp message ID, including after a service restart.
-	id := audioMessageID(c.mediaSession, to, requestID)
-	c.ownSends.remember(string(id), time.Now())
 	message := &waE2E.Message{AudioMessage: &waE2E.AudioMessage{URL: proto.String(upload.URL), DirectPath: proto.String(upload.DirectPath), MediaKey: upload.MediaKey, FileSHA256: upload.FileSHA256, FileEncSHA256: upload.FileEncSHA256, FileLength: proto.Uint64(upload.FileLength), Mimetype: proto.String(mime), PTT: proto.Bool(false)}}
-	response, err := c.cli.SendMessage(ctx, dest, message, whatsmeow.SendRequestExtra{ID: id})
-	if err != nil {
-		return "", fmt.Errorf("audio send: %w", err)
-	}
-	if response.ID == "" {
-		return "", errors.New("audio receipt missing")
-	}
-	return string(response.ID), nil
+	return c.sendUploaded(ctx, "audio", dest, to, requestID, message)
 }
 
-func audioMessageID(session, to, requestID string) types.MessageID {
+// Queue retries use the same WhatsApp message ID, including after a service restart.
+func mediaMessageID(session, to, requestID string) types.MessageID {
 	sum := sha256.Sum256([]byte(session + "\x00" + to + "\x00" + requestID))
 	return types.MessageID("3EB0" + strings.ToUpper(hex.EncodeToString(sum[:12])))
 }
@@ -59,20 +51,24 @@ func (c *whatsmeowClient) SendImage(ctx context.Context, to string, data []byte,
 	if err != nil {
 		return "", fmt.Errorf("image upload: %w", err)
 	}
-	id := audioMessageID(c.mediaSession, to, requestID)
-	c.ownSends.remember(string(id), time.Now())
 	message := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
 		URL: proto.String(upload.URL), DirectPath: proto.String(upload.DirectPath),
 		MediaKey: upload.MediaKey, FileSHA256: upload.FileSHA256,
 		FileEncSHA256: upload.FileEncSHA256, FileLength: proto.Uint64(upload.FileLength),
 		Mimetype: proto.String(mime), Caption: proto.String(caption),
 	}}
+	return c.sendUploaded(ctx, "image", dest, to, requestID, message)
+}
+
+func (c *whatsmeowClient) sendUploaded(ctx context.Context, kind string, dest types.JID, to, requestID string, message *waE2E.Message) (string, error) {
+	id := mediaMessageID(c.mediaSession, to, requestID)
+	c.ownSends.remember(string(id), time.Now())
 	response, err := c.cli.SendMessage(ctx, dest, message, whatsmeow.SendRequestExtra{ID: id})
 	if err != nil {
-		return "", fmt.Errorf("image send: %w", err)
+		return "", fmt.Errorf("%s send: %w", kind, err)
 	}
 	if response.ID == "" {
-		return "", errors.New("image receipt missing")
+		return "", errors.New(kind + " receipt missing")
 	}
 	return string(response.ID), nil
 }

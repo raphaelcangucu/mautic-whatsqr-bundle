@@ -2,14 +2,14 @@ package session
 
 import "testing"
 
-func TestAudioRetryIdentity(t *testing.T) {
-	id := audioMessageID("session-a", "recipient-a", "request-a")
-	if len(id) != 28 || id != audioMessageID("session-a", "recipient-a", "request-a") {
+func TestMediaRetryIdentity(t *testing.T) {
+	id := mediaMessageID("session-a", "recipient-a", "request-a")
+	if len(id) != 28 || id != mediaMessageID("session-a", "recipient-a", "request-a") {
 		t.Fatal("retry identity changed")
 	}
-	for _, other := range []string{string(audioMessageID("session-b", "recipient-a", "request-a")), string(audioMessageID("session-a", "recipient-b", "request-a")), string(audioMessageID("session-a", "recipient-a", "request-b"))} {
+	for _, other := range []string{string(mediaMessageID("session-b", "recipient-a", "request-a")), string(mediaMessageID("session-a", "recipient-b", "request-a")), string(mediaMessageID("session-a", "recipient-a", "request-b"))} {
 		if string(id) == other {
-			t.Fatal("audio identity leaked across session, recipient or send")
+			t.Fatal("media identity leaked across session, recipient or send")
 		}
 	}
 }

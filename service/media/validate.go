@@ -204,14 +204,8 @@ func inspect(f *os.File, record Record) (string, error) {
 		}
 	}
 	if record.Name != "" {
-		ext := strings.ToLower(path.Ext(record.Name))
-		if !strings.Contains("|"+extensions+"|", "|"+ext+"|") || strings.ContainsAny(record.Name, ":%") {
+		if !validAttachmentName(record.Name, extensions) {
 			return "", ErrUnsafe
-		}
-		for _, part := range strings.Split(strings.ToLower(record.Name), ".") {
-			if strings.Contains("|exe|com|bat|cmd|ps1|sh|php|phtml|js|vbs|scr|msi|hta|", "|"+part+"|") {
-				return "", ErrUnsafe
-			}
 		}
 	} else if record.Type == "document" {
 		return "", ErrUnsafe
@@ -220,11 +214,31 @@ func inspect(f *os.File, record Record) (string, error) {
 	return detected, err
 }
 
+func validAttachmentName(name, extensions string) bool {
+	ext := strings.ToLower(path.Ext(name))
+	if !strings.Contains("|"+extensions+"|", "|"+ext+"|") || strings.ContainsAny(name, ":%") {
+		return false
+	}
+	for _, part := range strings.Split(strings.ToLower(name), ".") {
+		if strings.Contains("|exe|com|bat|cmd|ps1|sh|php|phtml|js|vbs|scr|msi|hta|", "|"+part+"|") {
+			return false
+		}
+	}
+	return true
+}
+
 var pdfNames = regexp.MustCompile(`/([A-Za-z0-9#]+)`)
 
 func validatePDF(f *os.File, size uint64) error {
 	data, err := io.ReadAll(io.NewSectionReader(f, 0, int64(size)))
-	if err != nil || !bytes.HasPrefix(data, []byte("%PDF-")) || !bytes.HasSuffix(bytes.TrimSpace(data), []byte("%%EOF")) {
+	if err != nil {
+		return ErrUnsafe
+	}
+	return validatePDFBytes(data)
+}
+
+func validatePDFBytes(data []byte) error {
+	if !bytes.HasPrefix(data, []byte("%PDF-")) || !bytes.HasSuffix(bytes.TrimSpace(data), []byte("%%EOF")) {
 		return ErrUnsafe
 	}
 	// Reject active objects, including escaped PDF name tokens. This is a
@@ -234,8 +248,14 @@ func validatePDF(f *os.File, size uint64) error {
 		if index == nil {
 			break
 		}
-		name := string(data[index[2]:index[3]])
+		rawName := data[index[2]:index[3]]
 		data = data[index[1]:]
+		// An escaped byte takes at most three characters. Longer names
+		// cannot match the blocked set, so never rewrite them repeatedly.
+		if len(rawName) > 3*len("EmbeddedFile") {
+			continue
+		}
+		name := string(rawName)
 		for i := 0; i+2 < len(name); i++ {
 			if name[i] == '#' {
 				if b, e := hex.DecodeString(name[i+1 : i+3]); e == nil {
