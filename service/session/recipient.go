@@ -2,32 +2,62 @@ package session
 
 import (
 	"context"
-	"fmt"
-	"go.mau.fi/whatsmeow/types"
+	"errors"
 	"strings"
+
+	"go.mau.fi/whatsmeow/types"
 )
 
-// Brazilian accounts may still use an 8-digit mobile identifier. Always ask
-// WhatsApp to confirm the canonical recipient; never send to a guessed JID.
+var (
+	ErrRecipientMismatch    = errors.New("session: telefone da conta WhatsApp divergente ou ausente")
+	ErrRecipientUnconfirmed = errors.New("session: numero de destino nao confirmado no WhatsApp")
+)
+
+// Query only the requested number. A separate lookup with a digit removed
+// could find a different account, including a Brazilian landline.
 func resolvePhone(ctx context.Context, number string, lookup func(context.Context, []string) ([]types.IsOnWhatsAppResponse, error)) (types.JID, error) {
-	candidates := []string{"+" + number}
-	if strings.HasPrefix(number, "55") && len(number) == 13 && number[4] == '9' {
-		candidates = append(candidates, "+"+number[:4]+number[5:])
+	results, err := lookup(ctx, []string{"+" + number})
+	if err != nil {
+		return types.EmptyJID, err
 	}
-	for _, phone := range candidates {
-		results, err := lookup(ctx, []string{phone})
-		if err != nil {
-			return types.EmptyJID, err
+	var dest types.JID
+	negative := false
+	for _, result := range results {
+		if strings.TrimPrefix(result.Query, "+") != number {
+			continue
 		}
-		for _, result := range results {
-			if strings.TrimPrefix(result.Query, "+") != strings.TrimPrefix(phone, "+") || !result.IsIn || result.JID.IsEmpty() {
-				continue
-			}
-			if result.JID.Server != types.DefaultUserServer && result.JID.Server != types.HiddenUserServer {
-				continue
-			}
-			return result.JID.ToNonAD(), nil
+		if !result.IsIn {
+			negative = true
+			continue
 		}
+		jid := result.JID.ToNonAD()
+		if !confirmedPhone(number, jid, result.PhoneNumber) || (!dest.IsEmpty() && jid != dest) {
+			return types.EmptyJID, ErrRecipientMismatch
+		}
+		dest = jid
 	}
-	return types.EmptyJID, fmt.Errorf("session: numero de destino nao confirmado no WhatsApp")
+	// Only an explicit negative lookup may mark a contact as unreachable.
+	if negative && dest.IsEmpty() {
+		return types.EmptyJID, ErrRecipientUnconfirmed
+	}
+	if negative || dest.IsEmpty() {
+		return types.EmptyJID, ErrRecipientMismatch
+	}
+	return dest, nil
+}
+
+// An opaque LID alone does not prove the destination. If WhatsApp includes
+// both a public JID and a phone, neither may contradict the original number.
+func confirmedPhone(number string, jid, phone types.JID) bool {
+	if number == "" || jid.User == "" {
+		return false
+	}
+	expected := types.NewJID(number, types.DefaultUserServer)
+	if !phone.IsEmpty() && phone.ToNonAD() != expected {
+		return false
+	}
+	if jid.Server == types.HiddenUserServer {
+		return !phone.IsEmpty()
+	}
+	return jid == expected
 }
