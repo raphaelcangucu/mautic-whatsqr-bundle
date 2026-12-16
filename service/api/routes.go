@@ -395,6 +395,9 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	messageID, err := s.opts.Manager.Send(r.Context(), id, body.To, body.Text)
+	if writeRecipientError(w, err) {
+		return
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, session.ErrUnknownSession):
@@ -492,10 +495,27 @@ func (s *Server) decode(w http.ResponseWriter, r *http.Request, into any) bool {
 
 type errorBody struct {
 	Error string `json:"error"`
+	Code  string `json:"code,omitempty"`
 	// Temporary e o que separa "tente de novo" de "nao adianta". E do lado
 	// de la que a distincao vira uma mensagem marcada como falha
 	// permanente, ou um job que volta para a fila.
 	Temporary bool `json:"temporary"`
+}
+
+// A mismatch needs review. Keep it separate from a negative lookup, which
+// DM can use as evidence to suppress a contact on WhatsApp.
+func writeRecipientError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, session.ErrRecipientMismatch):
+		writeJSON(w, http.StatusUnprocessableEntity, errorBody{
+			Code: "whatsqr_recipient_mismatch", Error: session.ErrRecipientMismatch.Error(),
+		})
+	case errors.Is(err, session.ErrRecipientUnconfirmed):
+		writeError(w, http.StatusBadGateway, false, session.ErrRecipientUnconfirmed.Error())
+	default:
+		return false
+	}
+	return true
 }
 
 func writeError(w http.ResponseWriter, status int, temporary bool, message string) {

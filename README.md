@@ -191,10 +191,14 @@ Os exemplos estão em `deploy/whatsqr-sse-pool.conf` e `deploy/whatsqr-sse-nginx
 Ajuste os caminhos e replique as variáveis privadas necessárias no servidor;
 não publique credenciais no repositório.
 
-Envios novos por telefone consultam o identificador canônico no WhatsApp antes
-de enviar. Números brasileiros com o nono dígito aceitam a variante antiga de oito
-dígitos somente após a confirmação do próprio WhatsApp.
-
+Para envios por telefone, o serviço consulta o WhatsApp uma única vez com o
+número completo, incluindo o nono dígito. Exige que o telefone confirmado
+coincida com o informado. Se o WhatsApp devolver apenas um identificador privado
+(LID), um telefone diferente ou contas conflitantes, o serviço interrompe o envio
+antes de transmitir texto ou mídia e pede revisão do destino (HTTP 422,
+`temporary=false`). A recusa por divergência é distinta da ausência de registro
+no WhatsApp. Respostas endereçadas diretamente ao identificador de uma conversa
+existente mantêm o fluxo anterior.
 
 ### Sincronização do celular e de outros dispositivos
 

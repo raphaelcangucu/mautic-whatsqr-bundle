@@ -44,6 +44,9 @@ func (s *Server) sendAudio(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 	defer cancel()
 	id, err := s.opts.Manager.SendAudio(ctx, r.PathValue("id"), body.To, bytes, body.Mime, body.RequestID)
+	if writeRecipientError(w, err) {
+		return
+	}
 	if err != nil {
 		// Report a bounded operational reason, never recipient, media URL, token or content.
 		reason := "unknown"

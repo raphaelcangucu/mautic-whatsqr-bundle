@@ -58,6 +58,9 @@ func (s *Server) sendImage(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeUploadReceipt(w http.ResponseWriter, kind, id, requestID string, err error) {
+	if writeRecipientError(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, session.ErrUnknownSession):
 		writeError(w, 404, false, "session unavailable")
