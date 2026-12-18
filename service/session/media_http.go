@@ -27,9 +27,9 @@ func attachmentHTTPClient() *http.Client {
 	return &http.Client{Timeout: 25 * time.Second, Transport: mediaTransport{http.DefaultTransport}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-// Audio, image and PDF uploads share whatsmeow's media client with downloads.
+// Audio, image, video and PDF uploads share whatsmeow's media client with downloads.
 // Restrict upload requests to the supported media routes on WhatsApp's HTTPS CDN.
-var attachmentUploadPath = regexp.MustCompile(`^/mms/(audio|image|document)/([A-Za-z0-9_-]{43}=)$`)
+var attachmentUploadPath = regexp.MustCompile(`^/mms/(audio|image|document|video)/([A-Za-z0-9_-]{43}=)$`)
 
 func allowedMediaRequest(r *http.Request) bool {
 	if r.URL == nil || !allowedProfileURL(r.URL.String()) {

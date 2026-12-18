@@ -40,5 +40,11 @@ func (s *Server) sendVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := s.opts.Manager.SendVideo(ctx, r.PathValue("id"), to, session.Video{Data: data, Info: info, Caption: body.Caption, RequestID: body.RequestID})
+	// Older DM clients automatically retry gateway errors. A missing receipt
+	// after SendMessage requires reconciliation, never a blind retry.
+	if errors.Is(err, session.ErrVideoNotConfirmed) || (err == nil && id == "") {
+		writeError(w, http.StatusConflict, false, "video delivery needs reconciliation")
+		return
+	}
 	writeUploadReceipt(w, "video", id, body.RequestID, err)
 }
