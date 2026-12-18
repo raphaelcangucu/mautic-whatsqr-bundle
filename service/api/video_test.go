@@ -77,3 +77,18 @@ func TestVideoRejectsInvalidOrUnscanned(t *testing.T) {
 		}
 	}
 }
+
+func TestVideoUnconfirmedIsNotRetryable(t *testing.T) {
+	for _, tool := range []string{"ffprobe", "ffmpeg"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " not installed")
+		}
+	}
+	h := documentHarness(t, &documentScanner{})
+	body, _ := videoBody(t)
+	h.openPaired("paired").sendVideo = func(string, session.Video) (string, error) { return "", session.ErrVideoNotConfirmed }
+	w := h.do("POST", videoPath, documentJSON(t, body))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"temporary":false`) {
+		t.Errorf("ambiguous delivery allowed a retry: %d %s", w.Code, w.Body)
+	}
+}

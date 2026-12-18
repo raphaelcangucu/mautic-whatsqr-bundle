@@ -2,12 +2,16 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/macro-markets/whatsqr/media"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
 )
+
+// ErrVideoNotConfirmed means the message may already have reached WhatsApp.
+var ErrVideoNotConfirmed = errors.New("video delivery needs reconciliation")
 
 type Video struct {
 	Data               []byte
@@ -43,7 +47,11 @@ func (c *whatsmeowClient) SendVideo(ctx context.Context, to string, video Video)
 	if err != nil {
 		return "", fmt.Errorf("video upload: %w", err)
 	}
-	return c.sendUploaded(ctx, "video", dest, to, video.RequestID, videoMessage(upload, video))
+	id, err := c.sendUploaded(ctx, "video", dest, to, video.RequestID, videoMessage(upload, video))
+	if err != nil || id == "" {
+		return "", ErrVideoNotConfirmed
+	}
+	return id, nil
 }
 
 func videoMessage(upload whatsmeow.UploadResponse, video Video) *waE2E.Message {

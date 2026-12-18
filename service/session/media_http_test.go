@@ -32,7 +32,7 @@ func TestAttachmentHTTPRestrictsDestinationsRedirectsAndSize(t *testing.T) {
 	}
 }
 
-func TestMediaUploadHTTPAllowsOnlyBoundedWhatsAppAudioImagesAndDocuments(t *testing.T) {
+func TestMediaUploadHTTPAllowsOnlyBoundedWhatsAppAttachments(t *testing.T) {
 	hash := strings.Repeat("a", 43) + "="
 	endpoint := "https://mmg.whatsapp.net/mms/audio/" + hash + "?auth=fixture&token=" + hash
 	calls := 0
@@ -54,7 +54,13 @@ func TestMediaUploadHTTPAllowsOnlyBoundedWhatsAppAudioImagesAndDocuments(t *test
 	if _, err := transport.RoundTrip(doc); err != nil || calls != 3 {
 		t.Fatal("native PDF upload refused", err)
 	}
-	for _, raw := range []string{strings.Replace(endpoint, "https:", "http:", 1), strings.Replace(endpoint, "mmg.whatsapp.net", "mmg.whatsapp.net.attacker.test", 1), strings.Replace(endpoint, "mmg.whatsapp.net", "cdn.fbcdn.net", 1), strings.Replace(endpoint, "/mms/audio/", "/private/", 1), strings.Replace(imageURL, "/mms/image/", "/mms/video/", 1), strings.Replace(endpoint, "auth=fixture", "auth=", 1), strings.Replace(endpoint, "token="+hash, "token=wrong", 1)} {
+	videoURL := strings.Replace(endpoint, "/mms/audio/", "/mms/video/", 1)
+	video, _ := http.NewRequest("POST", videoURL, strings.NewReader("encrypted video"))
+	video.ContentLength = 1199114 + 16
+	if _, err := transport.RoundTrip(video); err != nil || calls != 4 {
+		t.Fatal("native video upload refused", err)
+	}
+	for _, raw := range []string{strings.Replace(videoURL, "mmg.whatsapp.net", "mmg.whatsapp.net.attacker.test", 1), strings.Replace(videoURL, "token="+hash, "token=wrong", 1), strings.Replace(endpoint, "https:", "http:", 1), strings.Replace(endpoint, "mmg.whatsapp.net", "mmg.whatsapp.net.attacker.test", 1), strings.Replace(endpoint, "mmg.whatsapp.net", "cdn.fbcdn.net", 1), strings.Replace(endpoint, "/mms/audio/", "/private/", 1), strings.Replace(endpoint, "/mms/audio/", "/mms/other/", 1), strings.Replace(endpoint, "auth=fixture", "auth=", 1), strings.Replace(endpoint, "token="+hash, "token=wrong", 1)} {
 		bad, _ := http.NewRequest("POST", raw, strings.NewReader("encrypted audio"))
 		if _, err := transport.RoundTrip(bad); !errors.Is(err, media.ErrUnsafe) {
 			t.Fatal("unsafe audio upload accepted")
@@ -72,7 +78,7 @@ func TestMediaUploadHTTPAllowsOnlyBoundedWhatsAppAudioImagesAndDocuments(t *test
 	if _, err := transport.RoundTrip(bad); !errors.Is(err, media.ErrUnsafe) {
 		t.Fatal("unexpected method accepted")
 	}
-	if calls != 3 {
+	if calls != 4 {
 		t.Fatal("rejected request reached network")
 	}
 }
