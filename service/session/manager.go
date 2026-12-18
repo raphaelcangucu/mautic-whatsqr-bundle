@@ -360,23 +360,10 @@ func (m *Manager) Status() []Snapshot {
 
 // Send confere o estado dentro da goroutine dona e envia fora dela.
 func (m *Manager) Send(ctx context.Context, id, to, text string) (string, error) {
-	lv, err := m.find(id)
+	client, err := m.connectedClient(id)
 	if err != nil {
 		return "", err
 	}
-
-	var client Client
-	if err := lv.ask(func() {
-		if lv.state.State() == Connected {
-			client = lv.client
-		}
-	}); err != nil {
-		return "", err
-	}
-	if client == nil {
-		return "", ErrNotConnected
-	}
-
 	// A rede acontece fora da goroutine da sessao de proposito: segurar a
 	// sessao durante um envio faria a queda que chega no meio esperar o
 	// envio terminar -- e e justamente a queda que precisa ser vista

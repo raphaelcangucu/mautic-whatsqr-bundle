@@ -125,6 +125,7 @@ func (s *Server) routes() []route {
 		{"GET /sessions/{id}/avatar", s.profileImage},
 		{"GET /sessions/{id}/media/{mediaID}", s.attachment},
 		{"DELETE /sessions/{id}", s.closeSession},
+		{"POST /sessions/{id}/recipients/validate", s.checkRecipients},
 		{"POST /sessions/{id}/messages", s.sendMessage},
 		{"POST /sessions/{id}/messages/audio", s.sendAudio},
 		{"POST /sessions/{id}/messages/image", s.sendImage},
@@ -371,8 +372,9 @@ func (s *Server) closeSession(w http.ResponseWriter, r *http.Request) {
 }
 
 type sendRequest struct {
-	To   string `json:"to"`
-	Text string `json:"text"`
+	Account string `json:"expected_account,omitempty"`
+	To      string `json:"to"`
+	Text    string `json:"text"`
 	// RequestID e do chamador: e por ele que o Mautic amarra esta resposta
 	// ao job que a pediu. O servico so o devolve e o poe no log.
 	//
@@ -394,7 +396,13 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	messageID, err := s.opts.Manager.Send(r.Context(), id, body.To, body.Text)
+	var messageID string
+	var err error
+	if body.Account != "" {
+		messageID, err = s.opts.Manager.SendChecked(r.Context(), id, body.To, body.Text, body.Account)
+	} else {
+		messageID, err = s.opts.Manager.Send(r.Context(), id, body.To, body.Text)
+	}
 	if writeRecipientError(w, err) {
 		return
 	}
