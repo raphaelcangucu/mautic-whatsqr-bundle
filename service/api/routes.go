@@ -130,6 +130,7 @@ func (s *Server) routes() []route {
 		{"POST /sessions/{id}/messages/audio", s.sendAudio},
 		{"POST /sessions/{id}/messages/image", s.sendImage},
 		{"POST /sessions/{id}/messages/document", s.sendDocument},
+		{"POST /sessions/{id}/messages/video", s.sendVideo},
 		{"POST /sessions/{id}/history", s.requestHistory},
 		{"POST /sessions/{id}/recover", s.recoverMessage},
 		{"GET /health", s.health},

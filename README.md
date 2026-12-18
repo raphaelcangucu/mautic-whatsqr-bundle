@@ -235,3 +235,9 @@ A integração opcional com `MauticInboxBundle` cria o estado silencioso das con
 ## Conteúdo sincronizado
 
 O conector interpreta contatos, localização, enquetes, respostas interativas e vídeos circulares, além de texto e anexos. Mensagens incompletas podem ser enriquecidas pelo histórico sem duplicar a conversa. Mídias de visualização única não são arquivadas. Consulte [os formatos, a recuperação e as proteções](docs/message-content-recovery.md).
+
+### Vídeo nativo na Inbox
+
+`POST /sessions/{id}/messages/video` aceita o mesmo corpo autenticado do envio de imagem, com `mime` igual a `video/mp4`. Use `to` com o número internacional, `data` em base64, `request_id` estável e `caption` opcional de até 1024 caracteres. São aceitos MP4 de até 2 MiB e dez minutos, com H.264, metadados no início do arquivo e áudio AAC opcional.
+
+O serviço verifica o conteúdo com o antivírus configurado antes de executar ffprobe e ffmpeg. Ambos devem estar disponíveis no PATH do serviço. O destinatário é verificado antes do upload. A resposta contém o ID da mensagem para acompanhamento dos recibos. Uma falha de transporte após o envio requer conferência do histórico antes de qualquer nova tentativa.

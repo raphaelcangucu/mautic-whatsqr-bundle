@@ -37,6 +37,7 @@ type fakeClient struct {
 	jid             string
 	messageID       string
 	sendErr         error
+	sendVideo       func(string, session.Video) (string, error)
 	sendDocument    func(string, session.Document) (string, error)
 	disconnected    bool
 	historyRequests int
@@ -321,6 +322,7 @@ func TestEveryRouteRequiresTheToken(t *testing.T) {
 		"POST /sessions/{id}/messages/audio":      true,
 		"POST /sessions/{id}/messages/image":      true,
 		"POST /sessions/{id}/messages/document":   true,
+		"POST /sessions/{id}/messages/video":      true,
 		"POST /sessions/{id}/history":             true,
 		"POST /sessions/{id}/recover":             true,
 		"GET /media/scanner":                      true,
