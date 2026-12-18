@@ -80,6 +80,22 @@ não deve ser usado para resolver indiscriminadamente problemas de rede.
 A sessão salva é restaurada no reinício. Não use PM2 nem abra a porta 8088 na
 Internet. Preserve o serviço de SSE do Inbox existente.
 
+## Validação de telefones no WhatsQR
+
+O endpoint local autenticado `POST /sessions/{id}/recipients/validate` recebe
+`{"numbers":["5531987654321"]}` com até 50 telefones distintos em formato
+internacional, somente dígitos. Cada item em `results` informa `number` e
+`status`. Os estados positivos `exact` e `same_account` incluem uma referência
+opaca `account`. Uma negativa explícita retorna `unconfirmed`. Ausência de prova,
+conflito ou ambiguidade retornam `mismatch`. Indisponibilidade retorna erro
+temporário. A consulta não envia mensagens.
+
+Em texto, quando a consulta positiva ao celular brasileiro retorna seu formato
+antigo e um LID, uma segunda consulta precisa confirmar exatamente esse telefone
+e LID. O envio usa o LID da primeira resposta. Nunca se tenta um segundo envio.
+O campo opcional `expected_account` em `POST /sessions/{id}/messages` exige
+que a consulta feita na hora do envio confirme a mesma referência.
+
 ## Fotos de perfil no Inbox
 
 O serviço consulta `GetProfilePictureInfo` no Whatsmeow e baixa a miniatura somente quando a foto é exibida. O navegador recebe `/s/whatsqr/avatars/{conversationId}`, protegido pelas mesmas permissões de conversas/mensagens do Inbox. Nenhum token, JID privado ou URL temporária do WhatsApp é enviado ao navegador.

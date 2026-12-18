@@ -448,12 +448,19 @@ func (c *whatsmeowClient) JID() string {
 }
 
 func (c *whatsmeowClient) SendText(ctx context.Context, to, text string) (string, error) {
+	return c.SendCheckedText(ctx, to, text, "")
+}
+
+func (c *whatsmeowClient) SendCheckedText(ctx context.Context, to, text, account string) (string, error) {
+	if account != "" && !international.MatchString(to) {
+		return "", ErrRecipientMismatch
+	}
 	dest, err := toJID(to)
 	if err != nil {
 		return "", err
 	}
 	if !strings.Contains(to, "@") {
-		dest, err = resolvePhone(ctx, dest.User, c.cli.IsOnWhatsApp)
+		dest, err = verifiedDestination(ctx, c.JID(), dest.User, account, c.cli.IsOnWhatsApp)
 		if err != nil {
 			return "", err
 		}
